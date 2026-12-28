@@ -113,13 +113,27 @@ func (s *Service) FillBlockData(ctx context.Context, blockNum uint, force bool) 
 		}
 	}()
 
-	conn := s.dbStorage.RPCPool().Conn
+	pc, err := websocket.Init()
+	if err != nil {
+		return fmt.Errorf("websocket pool error: %v", err)
+	}
+	defer pc.Close()
+
 	now := time.Now()
 	v := &model.JsonRpcResult{}
 
+	// SendWsRequest does not mark a passed-in connection unusable on error.
+	request := func(action []byte) error {
+		if err := websocket.SendWsRequest(pc.Conn, v, action); err != nil {
+			pc.MarkUnusable()
+			return fmt.Errorf("websocket send error: %v", err)
+		}
+		return nil
+	}
+
 	// Block Hash
-	if err = websocket.SendWsRequest(conn, v, rpc.ChainGetBlockHash(wsBlockHash, int(blockNum))); err != nil {
-		return fmt.Errorf("websocket send error: %v", err)
+	if err = request(rpc.ChainGetBlockHash(wsBlockHash, int(blockNum))); err != nil {
+		return err
 	}
 	blockHash, err := v.ToString()
 	if err != nil || blockHash == "" {
@@ -128,8 +142,8 @@ func (s *Service) FillBlockData(ctx context.Context, blockNum uint, force bool) 
 	util.Logger().Info(fmt.Sprintf("Block num %d hash %s", blockNum, blockHash))
 
 	// block
-	if err = websocket.SendWsRequest(conn, v, rpc.ChainGetBlock(wsBlock, blockHash)); err != nil {
-		return fmt.Errorf("websocket send error: %v", err)
+	if err = request(rpc.ChainGetBlock(wsBlock, blockHash)); err != nil {
+		return err
 	}
 	rpcBlock := v.ToBlock()
 	if rpcBlock == nil {
@@ -137,8 +151,8 @@ func (s *Service) FillBlockData(ctx context.Context, blockNum uint, force bool) 
 	}
 
 	// event
-	if err = websocket.SendWsRequest(conn, v, rpc.StateGetStorage(wsEvent, util.EventStorageKey, blockHash)); err != nil {
-		return fmt.Errorf("websocket send error: %v", err)
+	if err = request(rpc.StateGetStorage(wsEvent, util.EventStorageKey, blockHash)); err != nil {
+		return err
 	}
 	event, _ := v.ToString()
 	if event == "" && blockNum > 0 {
@@ -146,8 +160,8 @@ func (s *Service) FillBlockData(ctx context.Context, blockNum uint, force bool) 
 	}
 
 	// runtime
-	if err = websocket.SendWsRequest(conn, v, rpc.ChainGetRuntimeVersion(wsSpec, blockHash)); err != nil {
-		return fmt.Errorf("websocket send error: %v", err)
+	if err = request(rpc.ChainGetRuntimeVersion(wsSpec, blockHash)); err != nil {
+		return err
 	}
 	var specVersion int
 
@@ -167,8 +181,8 @@ func (s *Service) FillBlockData(ctx context.Context, blockNum uint, force bool) 
 	}
 
 	// session index
-	if err = websocket.SendWsRequest(conn, v, rpc.StateGetStorage(wsSessionIndex, util.SessionIndexStorageKey, blockHash)); err != nil {
-		return fmt.Errorf("websocket send error: %v", err)
+	if err = request(rpc.StateGetStorage(wsSessionIndex, util.SessionIndexStorageKey, blockHash)); err != nil {
+		return err
 	}
 
 	var sessionIndex uint
